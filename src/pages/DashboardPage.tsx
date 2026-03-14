@@ -1,12 +1,10 @@
 import {
   DollarSign,
-  Package,
   AlertTriangle,
-  TrendingUp,
   Building2,
-  ShoppingCart,
   Clock,
 } from "lucide-react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
 import { StatCard, PageHeader, StatusBadge } from "@/components/shared/UIComponents";
@@ -27,58 +25,143 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  LineChart,
-  Line,
 } from "recharts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+interface LowStockItem {
+  id: string;
+  nombre: string;
+  stockMinimo: number;
+  stockTotal: number;
+  deficit: number;
+}
 
 export default function DashboardPage() {
-  const today = new Date().toISOString().split('T')[0];
+  const todayDate = new Date();
+  const today = format(todayDate, "yyyy-MM-dd");
+  const monthStart = format(new Date(todayDate.getFullYear(), todayDate.getMonth(), 1), "yyyy-MM-dd");
+
+  const [startDate, setStartDate] = useState(monthStart);
+  const [endDate, setEndDate] = useState(today);
+  const [selectedSedeId, setSelectedSedeId] = useState("all");
+
+  const normalizedStartDate = startDate <= endDate ? startDate : endDate;
+  const normalizedEndDate = startDate <= endDate ? endDate : startDate;
+
+  const formatDateRangeLabel = (value: string) => format(new Date(`${value}T00:00:00`), "dd/MM/yyyy");
+
+  const { data: profile } = useQuery({
+    queryKey: ['dashboard-user-profile'],
+    queryFn: async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return null;
+
+      const { data } = await supabase
+        .from('usuarios')
+        .select('id, rol, sede_id')
+        .eq('id', user.id)
+        .single();
+
+      return data;
+    },
+  });
+
+  const isSuperAdmin = profile?.rol === 'SUPER_ADMIN';
+  const effectiveSedeId = isSuperAdmin
+    ? (selectedSedeId === "all" ? null : selectedSedeId)
+    : (profile?.sede_id || null);
+
+  const { data: sedes } = useQuery({
+    queryKey: ['dashboard-sedes'],
+    enabled: !!isSuperAdmin,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from('sedes')
+        .select('id, nombre')
+        .order('nombre');
+      return data || [];
+    },
+  });
 
   // Fetch Dashboard Stats
   const { data: stats, isLoading: statsLoading } = useQuery({
-    queryKey: ['dashboard-stats'],
+    queryKey: ['dashboard-stats', normalizedStartDate, normalizedEndDate, effectiveSedeId || 'all'],
     queryFn: async () => {
-      // 1. Daily Sales
-      const { data: salesToday } = await supabase
+      // 1. Sales in date range
+      let salesQuery = supabase
         .from('ventas')
         .select('total')
-        .gte('fecha', `${today}T00:00:00`)
-        .lte('fecha', `${today}T23:59:59`);
+        .gte('fecha', `${normalizedStartDate}T00:00:00`)
+        .lte('fecha', `${normalizedEndDate}T23:59:59`);
+
+      if (effectiveSedeId) {
+        salesQuery = salesQuery.eq('sede_id', effectiveSedeId);
+      }
+
+      const { data: salesInRange } = await salesQuery;
       
-      const totalSales = salesToday?.reduce((sum, v) => sum + Number(v.total), 0) || 0;
+      const totalSales = salesInRange?.reduce((sum, v) => sum + Number(v.total), 0) || 0;
 
-      // 2. Total Stock
-      const { data: stockData } = await supabase
-        .from('stock')
-        .select('cantidad_total');
-      const totalStock = stockData?.reduce((sum, s) => sum + Number(s.cantidad_total), 0) || 0;
+      return { totalSales };
+    }
+  });
 
-      // 3. Low Stock Alert Count
-      const { count: lowStockCount } = await supabase
-        .from('stock')
-        .select('*', { count: 'exact', head: true })
-        .lt('cantidad_total', 10); // Simplificado por ahora
+  // Fetch low stock products that require attention
+  const { data: lowStockProducts, isLoading: lowStockLoading } = useQuery({
+    queryKey: ['low-stock-products'],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('productos')
+        .select('id, nombre, stock_minimo, stock!left(cantidad_total)');
 
-      // 4. Recent Transactions count
-      const { count: transactionCount } = await supabase
-        .from('movimientos_inventario')
-        .select('*', { count: 'exact', head: true })
-        .gte('fecha', `${today}T00:00:00`);
+      if (error) throw error;
 
-      return { totalSales, totalStock, lowStockCount, transactionCount };
+      return (data || [])
+        .map((producto: any): LowStockItem => {
+          const stockRows = producto.stock || [];
+          const stockTotal = stockRows.reduce((sum: number, row: any) => sum + Number(row.cantidad_total || 0), 0);
+          const stockMinimo = Number(producto.stock_minimo || 0);
+
+          return {
+            id: producto.id,
+            nombre: producto.nombre,
+            stockMinimo,
+            stockTotal,
+            deficit: Math.max(stockMinimo - stockTotal, 0),
+          };
+        })
+        .filter((item: LowStockItem) => item.stockTotal <= item.stockMinimo)
+        .sort((a: LowStockItem, b: LowStockItem) => b.deficit - a.deficit)
+        .slice(0, 10);
     }
   });
 
   // Fetch Sales by Sede
   const { data: salesBySede } = useQuery({
-    queryKey: ['sales-by-sede'],
+    queryKey: ['sales-by-sede', normalizedStartDate, normalizedEndDate, effectiveSedeId || 'all'],
     queryFn: async () => {
-      const { data, error } = await supabase.from('inventario_por_sede').select('*'); // Usando la vista como proxy o agrupando
-      // Agrupar manualmente si la vista no es suficiente
-      const { data: sedesVentas } = await supabase.from('ventas').select('total, sedes(nombre)');
+      let salesBySedeQuery = supabase
+        .from('ventas')
+        .select('total, sedes(nombre)')
+        .gte('fecha', `${normalizedStartDate}T00:00:00`)
+        .lte('fecha', `${normalizedEndDate}T23:59:59`);
+
+      if (effectiveSedeId) {
+        salesBySedeQuery = salesBySedeQuery.eq('sede_id', effectiveSedeId);
+      }
+
+      const { data: sedesVentas } = await salesBySedeQuery;
+
       const grouped = sedesVentas?.reduce((acc: any, curr: any) => {
         const name = curr.sedes?.nombre || 'Desconocida';
         acc[name] = (acc[name] || 0) + Number(curr.total);
@@ -110,43 +193,68 @@ export default function DashboardPage() {
       <PageHeader
         title="Dashboard"
         description={`Resumen general de operaciones — ${format(new Date(), "d 'de' MMMM yyyy", { locale: es })}`}
-      />
+      >
+        <div className="flex flex-wrap items-end gap-2">
+          {isSuperAdmin && (
+            <div className="space-y-1">
+              <p className="text-xs text-muted-foreground">Sede</p>
+              <Select value={selectedSedeId} onValueChange={setSelectedSedeId}>
+                <SelectTrigger className="h-9 w-[200px]">
+                  <SelectValue placeholder="Seleccionar sede" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todas las sedes</SelectItem>
+                  {sedes?.map((sede: any) => (
+                    <SelectItem key={sede.id} value={sede.id}>{sede.nombre}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">Desde</p>
+            <Input
+              type="date"
+              className="h-9 w-[170px]"
+              value={startDate}
+              max={today}
+              onChange={(e) => setStartDate(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">Hasta</p>
+            <Input
+              type="date"
+              className="h-9 w-[170px]"
+              value={endDate}
+              max={today}
+              onChange={(e) => setEndDate(e.target.value)}
+            />
+          </div>
+        </div>
+      </PageHeader>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {statsLoading ? (
-          Array.from({ length: 4 }).map((_, i) => (
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {statsLoading || lowStockLoading ? (
+          Array.from({ length: 2 }).map((_, i) => (
             <Skeleton key={i} className="h-32 w-full rounded-xl" />
           ))
         ) : (
           <>
             <StatCard
-              title="Ventas del día"
+              title="Importe de ventas"
               value={`S/ ${stats?.totalSales.toLocaleString()}`}
-              change="Hoy"
+              change={`${formatDateRangeLabel(normalizedStartDate)} - ${formatDateRangeLabel(normalizedEndDate)}`}
               changeType="positive"
               icon={<DollarSign className="h-5 w-5" />}
             />
             <StatCard
-              title="Stock total"
-              value={stats?.totalStock.toLocaleString() || 0}
-              change="Todas las sedes"
-              changeType="neutral"
-              icon={<Package className="h-5 w-5" />}
-            />
-            <StatCard
               title="Stock bajo"
-              value={stats?.lowStockCount || 0}
+              value={lowStockProducts?.length || 0}
               change="Requieren atención"
               changeType="negative"
               icon={<AlertTriangle className="h-5 w-5" />}
-            />
-            <StatCard
-              title="Transacciones hoy"
-              value={stats?.transactionCount || 0}
-              change="Movimientos"
-              changeType="positive"
-              icon={<TrendingUp className="h-5 w-5" />}
             />
           </>
         )}
@@ -157,7 +265,7 @@ export default function DashboardPage() {
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-base font-medium flex items-center gap-2">
-              <Building2 className="h-4 w-4" /> Ventas por sede
+              <Building2 className="h-4 w-4" /> Ventas por sede (rango)
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -221,6 +329,62 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base font-medium flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4" /> Productos con stock que requieren atención
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Producto</TableHead>
+                <TableHead className="text-right">Stock actual</TableHead>
+                <TableHead className="text-right">Stock mínimo</TableHead>
+                <TableHead className="text-right">Déficit</TableHead>
+                <TableHead className="text-right">Estado</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {lowStockLoading ? (
+                Array.from({ length: 5 }).map((_, i) => (
+                  <TableRow key={i}>
+                    <TableCell><Skeleton className="h-5 w-40" /></TableCell>
+                    <TableCell className="text-right"><Skeleton className="h-5 w-12 ml-auto" /></TableCell>
+                    <TableCell className="text-right"><Skeleton className="h-5 w-12 ml-auto" /></TableCell>
+                    <TableCell className="text-right"><Skeleton className="h-5 w-12 ml-auto" /></TableCell>
+                    <TableCell className="text-right"><Skeleton className="h-6 w-20 ml-auto rounded-full" /></TableCell>
+                  </TableRow>
+                ))
+              ) : (
+                lowStockProducts?.map((item: LowStockItem) => (
+                  <TableRow key={item.id}>
+                    <TableCell className="font-medium">{item.nombre}</TableCell>
+                    <TableCell className="text-right">{item.stockTotal}</TableCell>
+                    <TableCell className="text-right text-muted-foreground">{item.stockMinimo}</TableCell>
+                    <TableCell className="text-right font-medium">{item.deficit}</TableCell>
+                    <TableCell className="text-right">
+                      <StatusBadge
+                        status={item.stockTotal <= item.stockMinimo * 0.3 ? "danger" : "warning"}
+                        label={item.stockTotal <= item.stockMinimo * 0.3 ? "Crítico" : "Bajo"}
+                      />
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+              {!lowStockLoading && (lowStockProducts?.length || 0) === 0 && (
+                <TableRow>
+                  <TableCell colSpan={5} className="text-center text-muted-foreground py-6">
+                    No hay productos con stock bajo para mostrar.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
     </div>
   );
 }
