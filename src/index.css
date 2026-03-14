@@ -1,0 +1,141 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 150 20% 98%;
+    --foreground: 220 20% 15%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 220 20% 15%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 20% 15%;
+
+    --primary: 262 72% 55%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 150 30% 94%;
+    --secondary-foreground: 160 30% 25%;
+
+    --muted: 210 20% 96%;
+    --muted-foreground: 215 15% 50%;
+
+    --accent: 35 90% 55%;
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 0 72% 55%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 210 20% 91%;
+    --input: 210 20% 91%;
+    --ring: 262 72% 55%;
+
+    --radius: 0.625rem;
+
+    --success: 152 55% 45%;
+    --success-foreground: 0 0% 100%;
+    --warning: 38 92% 50%;
+    --warning-foreground: 0 0% 100%;
+    --info: 205 80% 55%;
+    --info-foreground: 0 0% 100%;
+
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 220 15% 40%;
+    --sidebar-primary: 262 72% 55%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 262 60% 96%;
+    --sidebar-accent-foreground: 262 72% 45%;
+    --sidebar-border: 210 20% 93%;
+    --sidebar-ring: 262 72% 55%;
+
+    --chart-1: 262 72% 55%;
+    --chart-2: 152 55% 45%;
+    --chart-3: 35 90% 55%;
+    --chart-4: 205 80% 55%;
+    --chart-5: 340 65% 55%;
+  }
+
+  .dark {
+    --background: 222 30% 8%;
+    --foreground: 210 30% 95%;
+    --card: 222 25% 12%;
+    --card-foreground: 210 30% 95%;
+    --popover: 222 25% 12%;
+    --popover-foreground: 210 30% 95%;
+    --primary: 262 72% 60%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 220 20% 18%;
+    --secondary-foreground: 210 30% 90%;
+    --muted: 220 20% 16%;
+    --muted-foreground: 215 15% 60%;
+    --accent: 35 90% 55%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 62% 40%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 20% 20%;
+    --input: 220 20% 20%;
+    --ring: 262 72% 60%;
+    --sidebar-background: 222 25% 10%;
+    --sidebar-foreground: 210 20% 70%;
+    --sidebar-primary: 262 72% 60%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 262 40% 18%;
+    --sidebar-accent-foreground: 262 72% 75%;
+    --sidebar-border: 220 20% 18%;
+    --sidebar-ring: 262 72% 60%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-family: 'Inter', sans-serif;
+  }
+}
+
+@layer utilities {
+  .glass-card {
+    @apply bg-card/80 backdrop-blur-sm border border-border/50 shadow-sm;
+  }
+}
+
+/* Estilos para impresión de tickets */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #ticket-print, #ticket-print * {
+    visibility: visible;
+  }
+  #ticket-print {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 80mm; /* Ancho estándar de ticketera */
+    margin: 0;
+    padding: 10px;
+    font-size: 12px;
+    line-height: 1.2;
+    font-family: 'Courier New', Courier, monospace;
+    background: white;
+    color: black;
+  }
+  
+  /* Esconder elementos de la UI de la app */
+  header, nav, .sidebar, button, footer, .no-print {
+    display: none !important;
+  }
+
+  /* Ajustar márgenes de página */
+  @page {
+    margin: 0;
+    size: auto;
+  }
+}
